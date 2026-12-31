@@ -1,25 +1,34 @@
-export default function ({ $axios, redirect, route, store, app: { i18n } }) {
+export default function ({ $axios, redirect, store, app }) {
   // Adds header: `Authorization: Bearer 123` to all requests
-  $axios.setToken(store.state.token, 'Bearer')
+  if (store.state.token) {
+    $axios.setToken(store.state.token, 'Bearer')
+  }
 
   $axios.onError((error) => {
     const code = parseInt(error.response && error.response.status)
+    const { i18n, router } = app
+    const currentRoute = router && router.currentRoute
+    const routeName = currentRoute ? currentRoute.name : ''
+    const isLoginRoute =
+      routeName === 'login' ||
+      routeName === 'login___en' ||
+      routeName === 'login___es'
 
-    const defaultLocale = i18n.defaultLocale
-    const locale = i18n.locale
+    if (code === 401) {
+      store.commit('SET_TOKEN', null)
+      store.commit('SET_USER', '')
+      $axios.setToken(false)
 
-    const redirectPaths = {
-      400: '/400',
-      401:
-        route.name === 'login' ||
-        route.name === 'login___en' ||
-        route.name === 'login___es'
-          ? null
-          : locale === defaultLocale
-          ? '/login'
-          : `/${locale}/login`,
+      if (isLoginRoute) return
+
+      const loginPath =
+        i18n.locale === i18n.defaultLocale ? '/login' : `/${i18n.locale}/login`
+      redirect(loginPath)
+      return
     }
 
-    redirect(redirectPaths[code])
+    if (code === 400) {
+      redirect('/400')
+    }
   })
 }

@@ -69,12 +69,14 @@ export const actions = {
       .catch(function (error) {
         console.error(error.response ?? error)
       })
-      .finally(function () {
+      .finally(() => {
+        commit('SET_TOKEN', null)
         commit('SET_USER', '')
+        this.$axios.setToken(false)
 
         dispatch(
           'redirect',
-          locale === defaultLocale ? '/login' : `${locale}/login`
+          locale === defaultLocale ? '/login' : `/${locale}/login`
         )
       })
   },

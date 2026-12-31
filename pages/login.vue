@@ -60,7 +60,10 @@ export default {
   layout: 'login',
 
   async asyncData({ app, store, $axios, redirect }) {
+    if (!store.state.token) return
+
     try {
+      $axios.setToken(store.state.token, 'Bearer')
       const url = 'api/auth/me'
       const res = await $axios.$get(url)
 
@@ -77,6 +80,9 @@ export default {
         body: res,
       }
     } catch (error) {
+      store.dispatch('saveToken', null)
+      store.dispatch('saveUser', '')
+      $axios.setToken(false)
       console.error(error.response ?? error)
     }
   },
