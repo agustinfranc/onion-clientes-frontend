@@ -1,0 +1,36 @@
+name: Frontend Tests & Build
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 16
+        uses: actions/setup-node@v4
+        with:
+          node-version: "16"
+          cache: "yarn"
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile --ignore-engines
+
+      - name: Run Jest unit tests
+        run: yarn test --ci
+
+      - name: Verify production static build
+        env:
+          BASE_URL: https://api.onion.ar/
+          API_URL: https://api.onion.ar/api/
+          NODE_ENV: production
+          NUXT_TELEMETRY_DISABLED: "1"
+        run: yarn generate
