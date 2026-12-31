@@ -23,14 +23,9 @@
         ></v-img>
         <input
           ref="fileInputAvatar"
-          class="
-            mt-3
-            v-btn v-btn--block v-btn--contained
-            theme--dark
-            v-size--small
-            accent
-          "
+          class="mt-3 v-btn v-btn--block v-btn--contained theme--dark v-size--small accent"
           type="file"
+          accept="image/*"
           style="display: none"
           @change="changeAvatar"
         />
@@ -51,14 +46,9 @@
         ></v-img>
         <input
           ref="fileInputCover"
-          class="
-            mt-3
-            v-btn v-btn--block v-btn--contained
-            theme--dark
-            v-size--small
-            accent
-          "
+          class="mt-3 v-btn v-btn--block v-btn--contained theme--dark v-size--small accent"
           type="file"
+          accept="image/*"
           style="display: none"
           @change="changeCover"
         />
@@ -77,14 +67,25 @@
       </v-col>
 
       <v-col cols="12">
-        <v-form ref="form" v-model="valid" @submit.prevent="submit">
+        <v-form
+          ref="form"
+          v-model="valid"
+          lazy-validation
+          @submit.prevent="submit"
+        >
           <v-text-field
-            v-model="commerceFormData.fullname"
+            v-model="fullname"
             :rules="nameRules"
             label="Name"
           ></v-text-field>
 
-          <v-btn :disabled="!valid" color="success" class="mr-4" type="submit">
+          <v-btn
+            :disabled="submitting || (!hasPendingImage && !valid)"
+            :loading="submitting"
+            color="success"
+            class="mr-4"
+            type="submit"
+          >
             {{ $t('save') }}
           </v-btn>
         </v-form>
@@ -100,97 +101,167 @@ import { mapState, mapActions } from 'vuex'
 
 export default {
   data: () => ({
-    selectedFileAvatar: '',
-    selectedFileCover: '',
+    fullname: '',
+    selectedFileAvatar: null,
+    selectedFileCover: null,
     parseSelectedFileAvatar: '',
     parseSelectedFileCover: '',
     valid: true,
+    submitting: false,
     nameRules: [
       (v) => !!v || 'Name is required',
       (v) => (v && v.length <= 50) || 'Name must be less than 50 characters',
-      (v) => (v && v.length > 3) || 'Name must be more than 3 characters',
+      (v) => (v && v.length >= 2) || 'Name must be at least 2 characters',
     ],
   }),
 
   computed: {
     ...mapState(['commerce']),
 
-    commerceFormData() {
-      return { ...this.$store.state.commerce }
+    hasPendingImage() {
+      return Boolean(this.selectedFileAvatar || this.selectedFileCover)
     },
+  },
+
+  watch: {
+    commerce: {
+      immediate: true,
+      handler(newCommerce, oldCommerce) {
+        if (!newCommerce || typeof newCommerce !== 'object') return
+
+        this.fullname = newCommerce.fullname || ''
+
+        if (!oldCommerce || newCommerce.id !== oldCommerce.id) {
+          this.clearPendingFiles()
+        }
+
+        this.$nextTick(() => {
+          if (this.$refs.form) {
+            this.$refs.form.resetValidation()
+            this.valid = true
+          }
+        })
+      },
+    },
+  },
+
+  beforeDestroy() {
+    this.clearPendingFiles()
   },
 
   methods: {
     ...mapActions(['toggleSnackbar']),
 
-    async submit() {
-      if (!this.$refs.form.validate()) return
+    clearPendingFiles() {
+      if (this.parseSelectedFileAvatar) {
+        URL.revokeObjectURL(this.parseSelectedFileAvatar)
+      }
+      if (this.parseSelectedFileCover) {
+        URL.revokeObjectURL(this.parseSelectedFileCover)
+      }
+      this.selectedFileAvatar = null
+      this.selectedFileCover = null
+      this.parseSelectedFileAvatar = ''
+      this.parseSelectedFileCover = ''
+      if (this.$refs.fileInputAvatar) this.$refs.fileInputAvatar.value = ''
+      if (this.$refs.fileInputCover) this.$refs.fileInputCover.value = ''
+    },
 
-      this.valid = false
+    async submit() {
+      if (!this.commerce || !this.commerce.id) return
+
+      const hadPendingImage = this.hasPendingImage
+      const fullnameChanged =
+        (this.fullname || '') !== (this.commerce.fullname || '')
+
+      if (fullnameChanged && this.$refs.form && !this.$refs.form.validate()) {
+        return
+      }
+
+      if (!hadPendingImage && !fullnameChanged) {
+        if (this.$refs.form && !this.$refs.form.validate()) return
+      }
+
+      this.submitting = true
 
       try {
-        if (this.selectedFileAvatar || this.selectedFileCover) {
+        let updatedCommerce = this.commerce
+
+        if (hadPendingImage) {
           const fd = new FormData()
 
-          if (this.selectedFileAvatar)
+          if (this.selectedFileAvatar) {
             fd.append(
               'avatar',
               this.selectedFileAvatar,
               this.selectedFileAvatar.name
             )
+          }
 
-          if (this.selectedFileCover)
+          if (this.selectedFileCover) {
             fd.append(
               'cover',
               this.selectedFileCover,
               this.selectedFileCover.name
             )
+          }
 
-          await this.$axios.post(
-            `api/auth/commerces/${this.commerceFormData.id}/upload`,
-            fd,
-            {
-              onUploadProgress: (uploadEvent) => {
-                console.log(
-                  'Upload Progress',
-                  Math.round((uploadEvent.loaded / uploadEvent.total) * 100) +
-                    '%'
-                )
-              },
-            }
+          const uploadRes = await this.$axios.post(
+            `api/auth/commerces/${this.commerce.id}/upload`,
+            fd
           )
 
+          if (uploadRes && uploadRes.data) {
+            updatedCommerce = uploadRes.data
+            this.$store.dispatch('saveCommerce', updatedCommerce)
+          }
+
+          this.clearPendingFiles()
           this.toggleSnackbar({ text: this.$t('submitImage') })
         }
 
-        const res = await this.$axios.$put(
-          `api/auth/commerces/${this.commerceFormData.id}`,
-          this.commerceFormData
-        )
+        if (fullnameChanged || !hadPendingImage) {
+          const res = await this.$axios.$put(
+            `api/auth/commerces/${this.commerce.id}`,
+            {
+              ...updatedCommerce,
+              fullname: this.fullname,
+            }
+          )
 
-        this.$store.dispatch('saveCommerce', res)
-
-        this.toggleSnackbar({ text: this.$t('dashboard.commerce.submit') })
+          this.$store.dispatch('saveCommerce', res)
+          this.toggleSnackbar({ text: this.$t('dashboard.commerce.submit') })
+        }
       } catch (error) {
-        console.error(error.response ?? error)
-
         this.toggleSnackbar({
           text: error.response?.data?.message ?? this.$t('error'),
           color: 'red accent-4',
         })
       } finally {
-        this.valid = true
+        this.submitting = false
       }
     },
+
     changeAvatar(event) {
-      this.selectedFileAvatar = event.target.files[0]
-      this.parseSelectedFileAvatar = URL.createObjectURL(
-        this.selectedFileAvatar
-      )
+      const file = event.target.files && event.target.files[0]
+      if (!file) return
+
+      if (this.parseSelectedFileAvatar) {
+        URL.revokeObjectURL(this.parseSelectedFileAvatar)
+      }
+      this.selectedFileAvatar = file
+      this.parseSelectedFileAvatar = URL.createObjectURL(file)
     },
+
     changeCover(event) {
-      this.selectedFileCover = event.target.files[0]
-      this.parseSelectedFileCover = URL.createObjectURL(this.selectedFileCover)
+      const file = event.target.files && event.target.files[0]
+      if (!file) return
+
+      if (this.parseSelectedFileCover) {
+        URL.revokeObjectURL(this.parseSelectedFileCover)
+      }
+      this.selectedFileCover = file
+      this.parseSelectedFileCover = URL.createObjectURL(file)
     },
   },
 }
